@@ -1,8 +1,8 @@
-langchain
-python-dotenv
-langchain-community
-faiss-cpu
-langchain-google-genai
-google_generativeai
-PyPDF2
 streamlit
+pypdf2
+langchain-google-genai
+langchain-community
+langchain-text-splitters
+faiss-cpu
+google-generativeai
+python-dotenv

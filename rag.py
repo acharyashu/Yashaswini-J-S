@@ -1,81 +1,109 @@
 import streamlit as st
 from PyPDF2 import PdfReader
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_google_genai.embeddings import GoogleGenerativeAIEmbeddings
-from langchain.vectorstores import FAISS
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_community.vectorstores import FAISS
 import google.generativeai as genai
-import os
 from dotenv import load_dotenv
+import os
 
+# Load environment variables
 load_dotenv()
-google_api = os.getenv("google")
+google_api = os.getenv("GOOGLE_API_KEY")
 
 # Configure Gemini model
 genai.configure(api_key=google_api)
-model = genai.GenerativeModel(model_name="gemini-1.5-flash-002")
+model = genai.GenerativeModel(model_name="gemini-1.5-flash")
 
-# Function to extract text from PDFs
+# Extract text from PDFs
 def pdf_texts(pdfs):
     text = ""
     for pdf in pdfs:
         reader = PdfReader(pdf)
         for page in reader.pages:
-            extracted_text = page.extract_text()
-            if extracted_text:
-                text += extracted_text
+            page_text = page.extract_text()
+            if page_text:
+                text += page_text
     return text
 
-
+# Split text into chunks
 def split_text(text):
-    text_splitter = RecursiveCharacterTextSplitter(chunk_size=10000, chunk_overlap=1000)
-    return text_splitter.split_text(text)
-
- 
-def vectors(chunks):
-    embeddings = GoogleGenerativeAIEmbeddings(model="models/embedding-001", google_api_key=google_api)
-    vector_store = FAISS.from_texts(chunks, embeddings)
-    vector_store.save_local("faiss_index")
-
-def search_query(query):
-    vector_store = FAISS.load_local(
-        "faiss_index",
-        GoogleGenerativeAIEmbeddings(model="models/embedding-001", google_api_key=google_api),
-        allow_dangerous_deserialization=True   
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=5000,
+        chunk_overlap=500
     )
-    return vector_store.similarity_search(query)
+    return splitter.split_text(text)
 
+# Create FAISS vector store
+def create_vectors(chunks):
+    embeddings = GoogleGenerativeAIEmbeddings(
+        model="models/embedding-001",
+        google_api_key=google_api
+    )
+    vectordb = FAISS.from_texts(chunks, embeddings)
+    vectordb.save_local("faiss_index")
+
+# Search in FAISS
+def search_query(query):
+    embeddings = GoogleGenerativeAIEmbeddings(
+        model="models/embedding-001",
+        google_api_key=google_api
+    )
+    vectordb = FAISS.load_local(
+        "faiss_index",
+        embeddings,
+        allow_dangerous_deserialization=True
+    )
+    return vectordb.similarity_search(query, k=5)
+
+# Gemini Response
 def gemini_response(question, context):
-    prompt = f"""Answer the question as detailed and clear as possible using the provided context.
-    If the question is unrelated to the context, answer that you don't have specific information.
-    
-    Context: {context}
-    Question: {question}
+    prompt = f"""
+    Use the context below to answer the question clearly.
+    If answer is not available, say "Information not found in uploaded PDFs".
+
+    CONTEXT:
+    {context}
+
+    QUESTION:
+    {question}
     """
+
     response = model.generate_content(prompt)
-    return response.text
 
-st.title("📄 AI-powered PDF Search with Gemini")
+    # For safety (Gemini sometimes changes structure)
+    try:
+        return response.text
+    except:
+        return response.candidates[0].content.parts[0].text
 
-uploaded_files = st.file_uploader("Upload PDF files", type=["pdf"], accept_multiple_files=True)
+
+# Streamlit UI
+st.title("📘 AI PDF Search with Gemini + LangChain")
+
+uploaded_files = st.file_uploader("Upload PDF Files", type=["pdf"], accept_multiple_files=True)
 
 if uploaded_files:
-    st.success(f"Uploaded {len(uploaded_files)} file(s) successfully!")
-    
-    extracted_text = pdf_texts(uploaded_files)
-    text_chunks = split_text(extracted_text)
-    vectors(text_chunks)
-    
-    st.success("Documents processed and stored successfully!")
+    st.success(f"Uploaded {len(uploaded_files)} PDF(s)")
 
-query = st.text_input("Enter your search query:")
+    with st.spinner("Extracting text..."):
+        full_text = pdf_texts(uploaded_files)
+
+    with st.spinner("Splitting text..."):
+        chunks = split_text(full_text)
+
+    with st.spinner("Creating embeddings & FAISS index..."):
+        create_vectors(chunks)
+
+    st.success("PDFs processed and ready for search!")
+
+query = st.text_input("Ask a question from your PDFs:")
 
 if query:
-    st.write("🔍 Searching...")
-    
-    search_results = search_query(query)
-    context = " ".join([doc.page_content for doc in search_results])
-    
-    response = gemini_response(query, context)
-    
-    st.subheader("🤖 AI Response:")
-    st.write(response)
+    with st.spinner("Searching and generating answer..."):
+        docs = search_query(query)
+        context = " ".join([doc.page_content for doc in docs])
+        answer = gemini_response(query, context)
+
+    st.subheader("💡 Answer:")
+    st.write(answer)
